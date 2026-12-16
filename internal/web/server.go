@@ -405,6 +405,7 @@ func (s *Server) setupRouter() *chi.Mux {
 	r.Get("/settings", s.handleSettings)
 	r.Post("/settings/inbox", s.handleSettingsInbox)
 	r.Get("/pipeline", s.handlePipeline)
+	r.Get("/pipeline/responses", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/pipeline", http.StatusFound) })
 	r.Get("/tasks", s.handleTasks)
 	r.Get("/tasks/{taskID}", s.handleTaskDetail)
 	r.Get("/tasks/{taskID}/helper", s.handleTaskHelper)
