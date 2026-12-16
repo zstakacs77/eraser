@@ -266,7 +266,7 @@ func (s *Server) Start() error {
 	router := s.setupRouter()
 
 	s.httpServer = &http.Server{
-		Addr:         fmt.Sprintf("127.0.0.1:%d", s.port),
+		Addr: fmt.Sprintf("0.0.0.0:%d", s.port),
 		Handler:      router,
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 15 * time.Second,
@@ -377,7 +377,11 @@ func (s *Server) setupRouter() *chi.Mux {
 	r.Use(middleware.Compress(5))
 	r.Use(securityHeaders)
 
-	// CSRF protection - secure for localhost only
+	// CSRF protection - secure for localhost and custom origin
+	trustedOrigins := []string{"localhost", "127.0.0.1", fmt.Sprintf("localhost:%d", s.port), fmt.Sprintf("127.0.0.1:%d", s.port)}
+	if extraOrigin := os.Getenv("TRUSTED_ORIGIN"); extraOrigin != "" {
+		trustedOrigins = append(trustedOrigins, extraOrigin)
+	}
 	csrfMiddleware := csrf.Protect(
 		s.csrfKey,
 		csrf.Secure(false), // Allow HTTP for localhost
@@ -385,9 +389,10 @@ func (s *Server) setupRouter() *chi.Mux {
 		csrf.HttpOnly(true),
 		csrf.SameSite(csrf.SameSiteLaxMode), // Lax mode for form submissions
 		csrf.RequestHeader("X-CSRF-Token"),  // For HTMX AJAX requests
-		csrf.TrustedOrigins([]string{"localhost", "127.0.0.1", fmt.Sprintf("localhost:%d", s.port), fmt.Sprintf("127.0.0.1:%d", s.port)}),
+		csrf.TrustedOrigins(trustedOrigins),
 	)
 	r.Use(csrfMiddleware)
+
 
 	// Static files
 	staticSub, _ := fs.Sub(staticFS, "static")
@@ -434,6 +439,7 @@ func (s *Server) setupRouter() *chi.Mux {
 		r.Post("/job/{jobID}/cancel", s.handleAPIJobCancel)
 		r.Get("/pipeline/stats", s.handleAPIPipelineStats)
 		r.Get("/pipeline/responses", s.handleAPIResponses)
+		r.Post("/pipeline/responses/{responseID}/reviewed", s.handleAPIResponseReviewed)
 		r.Get("/pipeline/tasks", s.handleAPITasks)
 		r.Post("/inbox/scan", s.handleAPIInboxScan)
 		r.Post("/inbox/rescan", s.handleAPIInboxRescan)
@@ -2499,3 +2505,24 @@ func (s *Server) handleAPIJobCancel(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"status": "cancelled"})
 }
 
+
+func (s *Server) handleAPIResponseReviewed(w http.ResponseWriter, r *http.Request) {
+	idStr := chi.URLParam(r, "responseID")
+	var id int64
+	if _, err := fmt.Sscanf(idStr, "%d", &id); err != nil {
+		http.Error(w, "Invalid response ID", http.StatusBadRequest)
+		return
+	}
+
+	responses, err := s.historyStore.GetAllBrokerResponses()
+	if err == nil {
+		for _, resp := range responses {
+			if resp.ID == id {
+				_ = s.historyStore.UpdateBrokerResponseClassification(id, resp.ResponseType, resp.FormURL, resp.ConfirmURL, resp.Confidence, false)
+				break
+			}
+		}
+	}
+
+	w.WriteHeader(http.StatusOK)
+}
